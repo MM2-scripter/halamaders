@@ -1,0 +1,1839 @@
+-- Timebomb vPro 2.6 (تهدئة وتجهيز بقوس سلس + عودة حلزونية ناعمة للعدو + أركان سلسة + هروب 2.5ث + تحكم حر 0ms)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local PathfindingService = game:GetService("PathfindingService")
+local LP = Players.LocalPlayer
+local BIND = "TBVPro26_Lock"
+
+local VZERO = Vector3.new(0, 0, 0)
+local VX = Vector3.new(1, 0, 0)
+local VZ = Vector3.new(0, 0, 1)
+local PANIC_SEC = 2.5
+
+-- تنظيف أي نسخ سابقة
+pcall(function()
+    if getgenv then
+        for _, k in ipairs({
+            "_TBVPro_Stop", "_TBVPro2_Stop", "_TBVPro21_Stop", "_TBVPro22_Stop",
+            "_TBVPro23_Stop", "_TBVPro24_Stop", "_TBVPro25_Stop", "_TBVPro26_Stop",
+            "_TBV18_Stop", "_TBV18R_Stop", "_TBAssistStop", "_TBV12_Stop", "_TBV13_Stop"
+        }) do
+            if type(getgenv()[k]) == "function" then pcall(getgenv()[k]); getgenv()[k] = nil end
+        end
+    end
+    for _, id in ipairs({
+        "TBVPro_Lock", "TBVPro2_Lock", "TBVPro21_Lock", "TBVPro22_Lock",
+        "TBVPro23_Lock", "TBVPro24_Lock", "TBVPro25_Lock", "TBVPro26_Lock",
+        "TBV18R_Lock", "TBV18_Lock", BIND
+    }) do
+        pcall(function() RunService:UnbindFromRenderStep(id) end)
+    end
+    local roots = { LP:FindFirstChildOfClass("PlayerGui") }
+    pcall(function() table.insert(roots, game:GetService("CoreGui")) end)
+    pcall(function() if gethui then table.insert(roots, gethui()) end end)
+    for _, r in ipairs(roots) do
+        if r then
+            for _, nm in ipairs({
+                "TBVPro_UI", "TBVPro2_UI", "TBVPro21_UI", "TBVPro22_UI",
+                "TBVPro23_UI", "TBVPro24_UI", "TBVPro25_UI", "TBVPro26_UI",
+                "TBV18R_UI", "TBAssist_UI"
+            }) do
+                local old = r:FindFirstChild(nm)
+                if old then old:Destroy() end
+            end
+        end
+    end
+end)
+
+local RADS = { 8, 10, 12, 15, 20 }
+local BOMB_KW = { "bomb", "tnt", "explosive", "dynamite", "timebomb", "hotpotato", "potato", "c4" }
+local TIME_KW = { "time", "timer", "countdown", "fuse", "bombtime", "timeleft", "left", "sec", "count", "tick" }
+local BAD_LBL = { "lvl", "level", "win", "kill", "streak", "hp", "health", "rank", "coin", "cash", "score", "vip", "title", "elo", "crown", "gem", "xp", "badge", "username", "ping", "fps" }
+
+local Cfg = {
+    Open = false,
+    Tactic = true,
+    TakeSec = 4.0,
+    GiveSec = 2.0,
+    PanicEsc = true,
+    AutoTeam = true,
+    Lock = true,
+    ESP = true,
+    RadIdx = 2,
+}
+
+local S = {
+    Run = true,
+    Master = false,
+    Mode = "idle",
+    Drive = false,
+    SmoothMode = false,
+    Taking = false,
+    Pacing = false,
+    PaceSide = 1,
+    PaceLockUntil = 0,
+    TakeAttempted = false,
+    GiveCommitted = false,
+    InTacticCycle = false,
+    EarlyPass = false,
+    TacticDone = false,
+    JustPassedUntil = 0,
+    RoundStartAt = 0,
+    PanicEsc = false,
+    PanicBomber = nil,
+    PanicAt = 0,
+    PanicNoBombSince = 0,
+    NoBombSince = 0,
+    -- متغيرات المراوغة وكسر المراوغة
+    JukePhase = 1,
+    JukeFlipAt = 0,
+    JukeTgt = nil,
+    JukeLastV = VZERO,
+    JukeLastAt = 0,
+    JukeFlips = 0,
+    JukeAngVel = 0,
+    -- متغيرات التوجيه والتحكم
+    GoalDir = VZERO,
+    CurDir = VZERO,
+    TurnRate = 10.5,
+    UserMv = VZERO,
+    UserRel = true,
+    B = nil,
+    LastB = 0,
+    LastPos = nil,
+    TpTok = 0,
+    LastExt = 0,
+    HadB = false,
+    LockTgt = nil,
+    Side = 1,
+    SideAt = 0,
+    StuckP = nil,
+    StuckAt = os.clock(),
+    PathPts = nil,
+    PathIdx = 2,
+    PathAt = 0,
+    PathBusy = false,
+    PathTg = nil,
+    PathTargetPos = nil,
+    MemBomber = nil,
+    MemBomberH = nil,
+    MemBomberAt = 0,
+    -- متغيرات قراءة وتنعيم المؤقت
+    BombTimer = nil,
+    BombTimerAt = 0,
+    RawTimer = nil,
+    RawTimerAt = 0,
+    RawTicks = 0,
+    IsDecimal = false,
+    LastBTime = nil,
+    NoteUntil = 0,
+}
+
+local Conns, Cache, Ext, Manual, ESPMap, Guis, Ticks, Trail = {}, {}, {}, {}, {}, {}, {}, {}
+
+local function tClear(t)
+    for k in pairs(t) do t[k] = nil end
+end
+local function tCopy(t)
+    local o = {}
+    for i = 1, #t do o[i] = t[i] end
+    return o
+end
+local function mk(cls, props, parent)
+    local o = Instance.new(cls)
+    for k, v in pairs(props) do o[k] = v end
+    o.Parent = parent
+    return o
+end
+local function rC(p, r) mk("UICorner", { CornerRadius = UDim.new(0, r or 8) }, p) end
+
+-- 1) الواجهة المدمجة لـ vPro 2.6
+local GUI = mk("ScreenGui", { Name = "TBVPro26_UI", ResetOnSpawn = false, IgnoreGuiInset = true }, nil)
+if not (pcall(function() if gethui then GUI.Parent = gethui() end end) and GUI.Parent)
+    and not (pcall(function() GUI.Parent = game:GetService("CoreGui") end) and GUI.Parent) then
+    GUI.Parent = LP:WaitForChild("PlayerGui")
+end
+local ESPBox = mk("Folder", { Name = "ESPBox" }, GUI)
+
+local Pill = mk("Frame", {
+    Size = UDim2.new(0, 174, 0, 34), Position = UDim2.new(0, 14, 0, 62),
+    BackgroundColor3 = Color3.fromRGB(14, 16, 24), BackgroundTransparency = 0.18, BorderSizePixel = 0, Active = true
+}, GUI)
+rC(Pill, 17)
+mk("UIStroke", { Color = Color3.fromRGB(255, 195, 70), Thickness = 1.2, Transparency = 0.35 }, Pill)
+
+local DragL = mk("TextLabel", {
+    Size = UDim2.new(0, 26, 1, 0), Position = UDim2.new(0, 4, 0, 0),
+    BackgroundTransparency = 1, Text = "👑", TextSize = 15, Font = Enum.Font.GothamBold
+}, Pill)
+local MasterBtn = mk("TextButton", {
+    Size = UDim2.new(0, 106, 0, 26), Position = UDim2.new(0, 31, 0.5, -13),
+    BackgroundColor3 = Color3.fromRGB(150, 45, 52), Text = "vPro 2.6 OFF",
+    TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11
+}, Pill)
+rC(MasterBtn, 13)
+local ArrowBtn = mk("TextButton", {
+    Size = UDim2.new(0, 28, 0, 26), Position = UDim2.new(1, -33, 0.5, -13),
+    BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.82, Text = "▼",
+    TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 11
+}, Pill)
+rC(ArrowBtn, 13)
+
+local function makeDraggable(handle, target)
+    local drag, dIn, dStart, sPos
+    handle.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            drag, dStart, sPos = true, i.Position, target.Position
+            i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then drag = false end end)
+        end
+    end)
+    handle.InputChanged:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then dIn = i end
+    end)
+    table.insert(Conns, UIS.InputChanged:Connect(function(i)
+        if i == dIn and drag then
+            local d = i.Position - dStart
+            target.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + d.X, sPos.Y.Scale, sPos.Y.Offset + d.Y)
+        end
+    end))
+end
+makeDraggable(Pill, Pill)
+makeDraggable(DragL, Pill)
+
+local Panel = mk("Frame", {
+    Size = UDim2.new(0, 250, 0, 326), Position = UDim2.new(0, 0, 1, 6),
+    BackgroundColor3 = Color3.fromRGB(14, 16, 24), BackgroundTransparency = 0.1,
+    BorderSizePixel = 0, Visible = false
+}, Pill)
+rC(Panel, 12)
+mk("UIStroke", { Color = Color3.fromRGB(115, 130, 165), Thickness = 1, Transparency = 0.5 }, Panel)
+
+local Scroll = mk("ScrollingFrame", {
+    Size = UDim2.new(1, -10, 1, -10), Position = UDim2.new(0, 5, 0, 5),
+    BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3
+}, Panel)
+local Lay = mk("UIListLayout", { Padding = UDim.new(0, 5) }, Scroll)
+Lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    Scroll.CanvasSize = UDim2.new(0, 0, 0, Lay.AbsoluteContentSize.Y + 8)
+end)
+
+local Stat = mk("TextLabel", {
+    Size = UDim2.new(1, -4, 0, 42), BackgroundColor3 = Color3.fromRGB(24, 28, 42),
+    TextWrapped = true, Text = "👑 vPro 2.6 جاهز (تهدئة وعودة سلسة + أركان ناعمة)",
+    TextColor3 = Color3.fromRGB(215, 225, 240), Font = Enum.Font.GothamSemibold, TextSize = 10
+}, Scroll)
+rC(Stat, 7)
+
+local function note(msg, col, sec)
+    Stat.Text, Stat.TextColor3, S.NoteUntil = msg, col or Color3.fromRGB(130, 255, 175), os.clock() + (sec or 1.8)
+end
+
+local function addToggle(txt, def, cb)
+    local b = mk("TextButton", {
+        Size = UDim2.new(1, -4, 0, 26), Font = Enum.Font.GothamSemibold,
+        TextSize = 10.5, TextColor3 = Color3.new(1, 1, 1)
+    }, Scroll)
+    rC(b, 7)
+    local on = def
+    local function upd()
+        b.BackgroundColor3 = on and Color3.fromRGB(36, 150, 86) or Color3.fromRGB(50, 54, 68)
+        b.Text = txt .. (on and " : ON" or " : OFF")
+    end
+    upd()
+    b.MouseButton1Click:Connect(function() on = not on; upd(); cb(on) end)
+    return b
+end
+
+local function addBtn(txt, col, cb)
+    local b = mk("TextButton", {
+        Size = UDim2.new(1, -4, 0, 26), BackgroundColor3 = col, Text = txt,
+        Font = Enum.Font.GothamSemibold, TextSize = 10.5, TextColor3 = Color3.new(1, 1, 1)
+    }, Scroll)
+    rC(b, 7)
+    b.MouseButton1Click:Connect(cb)
+    return b
+end
+
+local function addStepper(labelTxt, getVal, setVal, minV, maxV, step)
+    local row = mk("Frame", { Size = UDim2.new(1, -4, 0, 26), BackgroundColor3 = Color3.fromRGB(24, 28, 42) }, Scroll)
+    rC(row, 7)
+    local minus = mk("TextButton", {
+        Size = UDim2.new(0, 34, 1, 0), BackgroundColor3 = Color3.fromRGB(135, 52, 58),
+        Text = "-", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 14
+    }, row)
+    rC(minus, 7)
+    local lbl = mk("TextLabel", {
+        Size = UDim2.new(1, -72, 1, 0), Position = UDim2.new(0, 36, 0, 0), BackgroundTransparency = 1,
+        TextColor3 = Color3.fromRGB(230, 238, 255), Font = Enum.Font.GothamBold, TextSize = 10.5
+    }, row)
+    local plus = mk("TextButton", {
+        Size = UDim2.new(0, 34, 1, 0), Position = UDim2.new(1, -34, 0, 0), BackgroundColor3 = Color3.fromRGB(36, 138, 86),
+        Text = "+", TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextSize = 14
+    }, row)
+    rC(plus, 7)
+    local function sync()
+        lbl.Text = string.format("%s: %.1f ث", labelTxt, getVal())
+    end
+    sync()
+    minus.MouseButton1Click:Connect(function()
+        setVal(math.clamp(math.floor((getVal() - step) * 10 + 0.5) / 10, minV, maxV))
+        sync()
+    end)
+    plus.MouseButton1Click:Connect(function()
+        setVal(math.clamp(math.floor((getVal() + step) * 10 + 0.5) / 10, minV, maxV))
+        sync()
+    end)
+    return sync
+end
+
+-- 2) محرك التحكم الفوري (0ms Handover)
+local CtrlMod = nil
+local function isBotDriving()
+    return S.Run and S.Master and S.Drive and S.CurDir.Magnitude > 0.01
+end
+local function ensureTouchVisible()
+    pcall(function()
+        local pg = LP:FindFirstChildOfClass("PlayerGui")
+        local f = pg and pg:FindFirstChild("TouchGui") and pg.TouchGui:FindFirstChild("TouchControlFrame")
+        if f then f.Visible = true end
+    end)
+end
+task.spawn(function()
+    pcall(function()
+        local pm = LP:WaitForChild("PlayerScripts", 3):FindFirstChild("PlayerModule")
+        if pm then
+            CtrlMod = require(pm):GetControls()
+            if CtrlMod then
+                CtrlMod:Enable(); ensureTouchVisible()
+                if type(CtrlMod.moveFunction) == "function" then
+                    if not CtrlMod._tbPro26Orig then CtrlMod._tbPro26Orig = CtrlMod.moveFunction end
+                    local orig = CtrlMod._tbPro26Orig
+                    CtrlMod.moveFunction = function(plr, mv, rel)
+                        S.UserMv = mv
+                        S.UserRel = rel
+                        if isBotDriving() and Cfg.Lock then
+                            return orig(plr, S.CurDir, false)
+                        end
+                        return orig(plr, mv, rel)
+                    end
+                end
+            end
+        end
+    end)
+end)
+
+local function getP(p)
+    local c = p and p.Character
+    local h = c and c:FindFirstChild("HumanoidRootPart")
+    local u = c and c:FindFirstChildOfClass("Humanoid")
+    if h and u and u.Health > 0 then return c, h, u end
+end
+local function getVel(h)
+    local ok, v = pcall(function() return h.AssemblyLinearVelocity end)
+    if ok and typeof(v) == "Vector3" then return v end
+    local ok2, v2 = pcall(function() return h.Velocity end)
+    return (ok2 and typeof(v2) == "Vector3") and v2 or VZERO
+end
+
+local function turnToward(cur, goal, maxAng, fallbackSign)
+    if goal.Magnitude < 0.01 then return VZERO end
+    local g = Vector3.new(goal.X, 0, goal.Z)
+    if g.Magnitude < 0.01 then return VZERO end
+    g = g.Unit
+    if cur.Magnitude < 0.01 then return g end
+    local c = Vector3.new(cur.X, 0, cur.Z)
+    if c.Magnitude < 0.01 then return g end
+    c = c.Unit
+
+    local dot = math.clamp(c:Dot(g), -1, 1)
+    local ang = math.acos(dot)
+    if ang <= maxAng then return g end
+
+    local cr = c.X * g.Z - c.Z * g.X
+    local sg = math.abs(cr) < 0.002 and (fallbackSign or 1) or (cr > 0 and 1 or -1)
+    local a = maxAng * sg
+    local cs, sn = math.cos(a), math.sin(a)
+    return Vector3.new(c.X * cs - c.Z * sn, 0, c.X * sn + c.Z * cs).Unit
+end
+
+local function releaseToUser(mu)
+    local wasDriving = S.Drive
+    S.Drive = false
+    S.SmoothMode = false
+    S.GoalDir = VZERO
+    S.CurDir = VZERO
+    S.Mode = "idle"
+    S.Taking = false
+    S.Pacing = false
+    S.GiveCommitted = false
+    S.PanicEsc = false
+    S.PanicBomber = nil
+    S.PanicNoBombSince = 0
+    if wasDriving then
+        if CtrlMod and CtrlMod._tbPro26Orig then
+            pcall(function() CtrlMod._tbPro26Orig(LP, S.UserMv, S.UserRel) end)
+        elseif mu then
+            pcall(function() mu:Move(S.UserMv, S.UserRel) end)
+        end
+    end
+end
+
+local function applyMove()
+    if isBotDriving() and Cfg.Lock then
+        local _, _, u = getP(LP)
+        if u then u:Move(S.CurDir, false) end
+    end
+end
+
+-- 3) أدوات مساعدة + فحص القنبلة والمؤقت
+local function fU(v)
+    local f = Vector3.new(v.X, 0, v.Z)
+    local m = f.Magnitude
+    return m < 0.001 and VZERO or f / m, m
+end
+local function fD(a, b)
+    local dx, dz = a.X - b.X, a.Z - b.Z
+    return math.sqrt(dx * dx + dz * dz)
+end
+local function fV(h)
+    local v = getVel(h)
+    local f = Vector3.new(v.X, 0, v.Z)
+    return f.Magnitude > 38 and f.Unit * 38 or f
+end
+local function charIgn()
+    local o = {}
+    for _, p in ipairs(Players:GetPlayers()) do if p.Character then table.insert(o, p.Character) end end
+    return o
+end
+local function rpEx(ign)
+    local rp = RaycastParams.new()
+    rp.FilterType, rp.FilterDescendantsInstances, rp.RespectCanCollide = Enum.RaycastFilterType.Exclude, ign, true
+    return rp
+end
+local function hasLOS(a, b, ign)
+    local o, t = Vector3.new(a.X, a.Y + 1.8, a.Z), Vector3.new(b.X, b.Y + 1.8, b.Z)
+    return (t - o).Magnitude < 1.2 or workspace:Raycast(o, t - o, rpEx(ign)) == nil
+end
+local function clampAimToWall(enP, aimP, ign)
+    local diff = Vector3.new(aimP.X - enP.X, 0, aimP.Z - enP.Z)
+    local dist = diff.Magnitude
+    if dist < 0.25 then return aimP end
+    local o = Vector3.new(enP.X, enP.Y + 1.6, enP.Z)
+    local hit = workspace:Raycast(o, diff, rpEx(ign))
+    if hit and hit.Instance and hit.Instance.CanCollide and not hit.Instance:IsA("TrussPart") then
+        local safeD = math.max(0, (hit.Position - o).Magnitude - 1.4)
+        return enP + (diff / dist) * safeD
+    end
+    return aimP
+end
+
+local function hasA(str, list)
+    local l = string.lower(tostring(str or ""))
+    for i = 1, #list do if string.find(l, list[i], 1, true) then return true end end
+    return false
+end
+local function parseT(txt)
+    if type(txt) ~= "string" or txt == "" then return nil end
+    local s = string.gsub(string.gsub(txt, "<[^>]+>", ""), "^%s*(.-)%s*$", "%1")
+    if s == "" or string.find(s, "[/%$%%#@]", 1) then return nil end
+    local m, sec = string.match(s, "(%d+):(%d+%.?%d*)")
+    if m and sec then
+        local tot = tonumber(m) * 60 + tonumber(sec)
+        return (tot and tot >= 0 and tot <= 45) and tot or nil
+    end
+    local clean = string.gsub(s, "[\128-\255]", "")
+    local num = string.match(clean, "^[%p%s]*(%d+%.?%d*)[%s]*[sS]?[eE]?[cC]?[%p%s]*$")
+    if not num and (hasA(clean, TIME_KW) or hasA(clean, BOMB_KW)) then
+        num = string.match(clean, "(%d+%.?%d*)")
+    end
+    local n = num and tonumber(num) or nil
+    return (n and n >= 0 and n <= 45) and n or nil
+end
+local function lblT(l)
+    if not ((l:IsA("TextLabel") or l:IsA("TextButton")) and l.Visible) then return nil end
+    if hasA((l.Name or "") .. " " .. (l.Parent and l.Parent.Name or ""), BAD_LBL) then return nil end
+    return parseT(l.Text)
+end
+local function trackG(o)
+    if (o:IsA("BillboardGui") or o:IsA("SurfaceGui")) and not o:IsDescendantOf(GUI) then Guis[o] = true end
+end
+local function hookR(r)
+    if not r then return end
+    task.spawn(function() pcall(function() for _, o in ipairs(r:GetDescendants()) do trackG(o) end end) end)
+    table.insert(Conns, r.DescendantAdded:Connect(trackG))
+    table.insert(Conns, r.DescendantRemoving:Connect(function(o) Guis[o], Ticks[o] = nil, nil end))
+end
+hookR(workspace)
+hookR(LP:FindFirstChildOfClass("PlayerGui"))
+if workspace.CurrentCamera then hookR(workspace.CurrentCamera) end
+
+local function hasBomb(p)
+    local c = p and p.Character
+    if not c then return false end
+    for _, k in ipairs({ "HasBomb", "Bomb", "IsBomber", "Tagged", "HoldingBomb", "BombHolder" }) do
+        if p:GetAttribute(k) == true or c:GetAttribute(k) == true then return true end
+    end
+    for _, ch in ipairs(c:GetChildren()) do
+        if ch:IsA("Tool") then
+            if hasA(ch.Name, BOMB_KW) then return true end
+            for _, d in ipairs(ch:GetDescendants()) do if d:IsA("Fire") or d:IsA("Sparkles") or d:IsA("Smoke") or lblT(d) then return true end end
+        end
+    end
+    local now = os.clock()
+    for _, d in ipairs(c:GetDescendants()) do
+        if (d:IsA("BillboardGui") or d:IsA("SurfaceGui")) and d.Enabled then
+            local nm, tk = (d.Name or "") .. " " .. (d.Parent and d.Parent.Name or ""), Ticks[d]
+            if hasA(nm, BOMB_KW) or hasA(nm, TIME_KW) or (tk and tk.T > 0 and (now - tk.T) <= 12) then
+                for _, l in ipairs(d:GetDescendants()) do if lblT(l) then return true end end
+            else
+                for _, l in ipairs(d:GetDescendants()) do
+                    if lblT(l) and (hasA(l.Name or "", TIME_KW) or string.find(string.lower(l.Text or ""), "s", 1, true)) then return true end
+                end
+            end
+        elseif not d:FindFirstAncestorOfClass("Accessory") then
+            if ((d:IsA("Model") or d:IsA("BasePart")) and hasA(d.Name, BOMB_KW)) or (d:IsA("BoolValue") and d.Value and string.find(string.lower(d.Name), "bomb", 1, true)) then return true end
+        elseif (d:IsA("Fire") or d:IsA("Sparkles")) and hasA(d.Parent and d.Parent.Name or "", BOMB_KW) then return true end
+    end
+    return false
+end
+
+local function onBombLeftMe(mu)
+    S.HadB = false
+    S.LockTgt = nil
+    if S.InTacticCycle then
+        S.TacticDone = true
+        S.JustPassedUntil = os.clock() + 1.35
+    else
+        S.JustPassedUntil = os.clock() + 0.60
+    end
+    S.InTacticCycle = false
+    S.EarlyPass = false
+    S.TakeAttempted = false
+    S.GiveCommitted = false
+    releaseToUser(mu)
+end
+
+-- فحص فوري في Heartbeat (60Hz): تحرير 0ms + تخميد للزوايا الصغيرة أثناء التجهيز والمراوغة
+table.insert(Conns, RunService.Heartbeat:Connect(function(dt)
+    if not S.Run then return end
+    if S.Master and S.HadB then
+        if not hasBomb(LP) then
+            local _, _, mu = getP(LP)
+            onBombLeftMe(mu)
+            return
+        end
+    end
+    if S.Master and S.PanicEsc and S.PanicBomber then
+        if not getP(S.PanicBomber) then
+            local _, _, mu = getP(LP)
+            S.MemBomber, S.MemBomberH = nil, nil
+            S.TacticDone, S.TakeAttempted = false, false
+            releaseToUser(mu)
+            return
+        end
+    end
+    local stepDt = math.min(dt, 0.05)
+    if S.Master and S.Drive and S.GoalDir.Magnitude > 0.05 then
+        local rate = S.TurnRate
+        if S.CurDir.Magnitude > 0.1 then
+            local dot = math.clamp(S.CurDir:Dot(S.GoalDir), -1, 1)
+            if S.SmoothMode then
+                -- تنعيم تدريجي للزوايا الصغيرة أثناء التهدئة والمراوغة لمنع أي تقطيع
+                local ang = math.acos(dot)
+                rate = rate * math.clamp(ang / 0.42, 0.35, 1.0)
+            elseif dot < 0.15 then
+                -- ارتداد سريع فقط وقت الانقضاض الحاسم وكسر خدعة الركن
+                rate = rate * 1.45
+            end
+        end
+        S.CurDir = turnToward(S.CurDir, S.GoalDir, rate * stepDt, S.SmoothMode and S.PaceSide or S.JukePhase)
+    else
+        S.CurDir = VZERO
+    end
+    applyMove()
+end))
+RunService:BindToRenderStep(BIND, Enum.RenderPriority.Character.Value + 100, applyMove)
+
+local function castWall(pos, dir, baseIgn)
+    local best = nil
+    for _, yOff in ipairs({ 3.8, 7.5 }) do
+        local orig, ign = pos + Vector3.new(0, yOff, 0), tCopy(baseIgn)
+        for _ = 1, 6 do
+            local h = workspace:Raycast(orig, dir * 105, rpEx(ign))
+            if not h then break end
+            local sz = h.Instance.Size
+            if h.Instance:IsA("BasePart") and h.Instance.CanCollide and sz.Y >= 4.5 and math.max(sz.X, sz.Z) >= 14 then
+                local d = (h.Position - orig).Magnitude
+                if d >= 0.4 and (not best or d < best) then best = d end
+                break
+            else
+                table.insert(ign, h.Instance)
+            end
+        end
+    end
+    return best
+end
+local function detectB(hrp, force)
+    local p = hrp.Position
+    if not force and S.B and (os.clock() - S.LastB) < 2.2 then
+        local b = S.B
+        if p.X >= b.MinX - 1.5 and p.X <= b.MaxX + 1.5 and p.Z >= b.MinZ - 1.5 and p.Z <= b.MaxZ + 1.5 and math.abs(p.Y - b.CY) < 28 then return end
+    end
+    S.LastB = os.clock()
+    local ig = charIgn()
+    local px, nx = castWall(p, VX, ig), castWall(p, -VX, ig)
+    local pz, nz = castWall(p, VZ, ig), castWall(p, -VZ, ig)
+    local sx, sz = (px and nx) and (px + nx) or 0, (pz and nz) and (pz + nz) or 0
+    if sx >= 22 and sx <= 125 and sz >= 22 and sz <= 125 then
+        S.B = { MinX = p.X - nx, MaxX = p.X + px, MinZ = p.Z - nz, MaxZ = p.Z + pz, CX = p.X + (px - nx) * 0.5, CZ = p.Z + (pz - nz) * 0.5, CY = p.Y, W = sx, D = sz, Det = true }
+        return
+    end
+    local fl = workspace:Raycast(p + Vector3.new(0, 2, 0), Vector3.new(0, -32, 0), rpEx(ig))
+    if fl and fl.Instance:IsA("BasePart") and fl.Instance.Size.X >= 22 and fl.Instance.Size.X <= 125 and fl.Instance.Size.Z >= 22 and fl.Instance.Size.Z <= 125 then
+        local f = fl.Instance; local hx, hz = f.Size.X * 0.5, f.Size.Z * 0.5
+        S.B = { MinX = f.Position.X - hx, MaxX = f.Position.X + hx, MinZ = f.Position.Z - hz, MaxZ = f.Position.Z + hz, CX = f.Position.X, CZ = f.Position.Z, CY = p.Y, W = f.Size.X, D = f.Size.Z, Det = true }
+        return
+    end
+    S.B = { MinX = p.X - 62, MaxX = p.X + 62, MinZ = p.Z - 62, MaxZ = p.Z + 62, CX = p.X, CZ = p.Z, CY = p.Y, W = 124, D = 124, Det = false }
+end
+local function inArena(myH, p, ig)
+    if not (myH and p) then return false end
+    local b = S.B
+    if b and b.Det then
+        if p.X < b.MinX - 1.5 or p.X > b.MaxX + 1.5 or p.Z < b.MinZ - 1.5 or p.Z > b.MaxZ + 1.5 or math.abs(p.Y - b.CY) > 28 then return false end
+    elseif (p - myH.Position).Magnitude > 66 or math.abs(p.Y - myH.Position.Y) > 28 then return false end
+    if ig then
+        local o, t = Vector3.new(myH.Position.X, myH.Position.Y + 2.2, myH.Position.Z), Vector3.new(p.X, p.Y + 2.2, p.Z)
+        if (t - o).Magnitude >= 2 then
+            local h = workspace:Raycast(o, t - o, rpEx(ig))
+            if h and h.Instance:IsA("BasePart") and h.Instance.CanCollide and h.Instance.Transparency >= 0.25 and h.Instance.Size.Y >= 5 and math.max(h.Instance.Size.X, h.Instance.Size.Z) >= 14 then return false end
+        end
+    end
+    return true
+end
+local function updateTrail(p, pos)
+    local tr = Trail[p]
+    if not tr then Trail[p] = { pos }; return end
+    local d = fD(pos, tr[#tr])
+    if d > 25 then Trail[p] = { pos }
+    elseif d >= 2.2 then table.insert(tr, pos); if #tr > 10 then table.remove(tr, 1) end end
+end
+
+local function smoothTimer(rawVal, now)
+    if rawVal == nil then
+        if S.BombTimer and (now - S.BombTimerAt) <= 1.25 then
+            return math.max(0, S.BombTimer - (now - S.BombTimerAt))
+        end
+        return nil
+    end
+    if math.abs(rawVal - math.floor(rawVal + 0.5)) > 0.02 then
+        S.IsDecimal = true
+        S.RawTimer, S.RawTimerAt = rawVal, now
+        S.BombTimer, S.BombTimerAt = rawVal, now
+        return rawVal
+    end
+    if S.RawTimer == nil or math.abs(rawVal - S.RawTimer) > 0.01 then
+        if S.RawTimer ~= nil and rawVal < S.RawTimer and (S.RawTimer - rawVal) <= 1.2 then
+            S.RawTicks = S.RawTicks + 1
+        elseif S.RawTimer ~= nil and rawVal > S.RawTimer + 1.5 then
+            S.RawTicks = 0
+            S.IsDecimal = false
+        end
+        S.RawTimer, S.RawTimerAt = rawVal, now
+    end
+    local est = rawVal
+    if (not S.IsDecimal) and S.RawTicks >= 1 then
+        est = math.max(0, rawVal - math.min(now - S.RawTimerAt, 0.94))
+    end
+    S.BombTimer, S.BombTimerAt = est, now
+    return est
+end
+
+local function readBombTimer(holder)
+    local now = os.clock()
+    local function recTick(key, n)
+        local tk = Ticks[key]
+        if tk and tk.V and n < tk.V and (tk.V - n) <= 2.5 then
+            tk.T = now
+            tk.C = (tk.C or 0) + 1
+        elseif not tk then
+            tk = { V = n, T = 0, C = 0 }
+        end
+        tk.V = n
+        Ticks[key] = tk
+        return tk
+    end
+    local function checkObj(o)
+        if not o then return nil end
+        for _, k in ipairs({ "BombTime", "TimeLeft", "Timer", "Fuse", "Countdown", "BombTimer" }) do
+            local v = o:GetAttribute(k)
+            if type(v) == "number" and v > 0 and v <= 45 then return v end
+        end
+        for _, d in ipairs(o:GetDescendants()) do
+            if (d:IsA("NumberValue") or d:IsA("IntValue")) and hasA(d.Name, TIME_KW) and d.Value > 0 and d.Value <= 45 then
+                return d.Value
+            elseif (d:IsA("BillboardGui") or d:IsA("SurfaceGui")) and d.Enabled then
+                for _, l in ipairs(d:GetDescendants()) do
+                    local n = lblT(l)
+                    if n then recTick(d, n); return n end
+                end
+            end
+        end
+    end
+
+    if holder then
+        local t = checkObj(holder) or checkObj(holder.Character)
+        if t then return smoothTimer(t, now) end
+    end
+
+    for g in pairs(Guis) do
+        if g and g.Parent and g.Enabled then
+            local ad = g:IsA("BillboardGui") and g.Adornee or nil
+            local onHolder = holder and holder.Character and ad and (ad == holder.Character or ad:IsDescendantOf(holder.Character))
+            local named = hasA((g.Name or "") .. " " .. (g.Parent.Name or ""), TIME_KW) or hasA(g.Name or "", BOMB_KW)
+            if onHolder or named then
+                for _, l in ipairs(g:GetDescendants()) do
+                    local n = lblT(l)
+                    if n then
+                        local tk = recTick(g, n)
+                        if onHolder or (tk.T > 0 and (now - tk.T) <= 8) then
+                            return smoothTimer(n, now)
+                        end
+                    end
+                end
+            end
+        else
+            Guis[g] = nil
+        end
+    end
+
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("TextLabel") and d.Visible and not d:IsDescendantOf(GUI) then
+                local n = lblT(d)
+                if n then
+                    local tk = recTick(d, n)
+                    local named = hasA(d.Name, TIME_KW) or hasA(d.Parent and d.Parent.Name or "", TIME_KW) or hasA(d.Parent and d.Parent.Name or "", BOMB_KW)
+                    if tk.T > 0 and (now - tk.T) <= 4 and (named or (tk.C or 0) >= 2) then
+                        return smoothTimer(n, now)
+                    end
+                end
+            end
+        end
+    end
+
+    return smoothTimer(nil, now)
+end
+
+-- 4) فحص الفريق والأصدقاء (نظام v1.8)
+local function cDist(c) if not c then return false end; local mx, mn = math.max(c.R, c.G, c.B), math.min(c.R, c.G, c.B); return mx >= 0.16 and mn <= 0.84 and (mx - mn) >= 0.15 end
+local function cMatch(a, b) return a and b and math.abs(a.R - b.R) <= 0.13 and math.abs(a.G - b.G) <= 0.13 and math.abs(a.B - b.B) <= 0.13 end
+local function cAlly(c) return c and ((c.G > 0.52 and c.G > c.R + 0.12) or (c.B > 0.52 and c.B > c.R + 0.12)) end
+local function cRed(c) return c and c.R > 0.62 and c.G < 0.38 and c.B < 0.38 end
+local function listM(a, b) for _, x in ipairs(a) do for _, y in ipairs(b) do if cMatch(x, y) then return true end end end; return false end
+local function hasC(l, fn) for _, c in ipairs(l) do if fn(c) then return true end end; return false end
+local function grabC(o, bk)
+    if o:IsA("Highlight") and o.Enabled then
+        if o.FillTransparency < 0.94 and cDist(o.FillColor) then table.insert(bk.HL, o.FillColor) end
+        if o.OutlineTransparency < 0.94 and cDist(o.OutlineColor) then table.insert(bk.HL, o.OutlineColor) end
+    elseif o:IsA("BillboardGui") and o.Enabled then
+        for _, e in ipairs(o:GetDescendants()) do
+            if e:IsA("TextLabel") and e.Visible and e.TextTransparency < 0.9 and cDist(e.TextColor3) then table.insert(bk.TG, e.TextColor3)
+            elseif e:IsA("UIStroke") and e.Enabled and e.Transparency < 0.9 and cDist(e.Color) then table.insert(bk.TG, e.Color)
+            elseif e:IsA("Frame") and e.Visible and e.BackgroundTransparency < 0.75 and cDist(e.BackgroundColor3) then table.insert(bk.TG, e.BackgroundColor3) end
+        end
+    end
+end
+local function updateTeams()
+    local now = os.clock()
+    if (now - S.LastExt) >= 0.6 then
+        S.LastExt = now; local fr = {}
+        for _, r in ipairs({ LP:FindFirstChildOfClass("PlayerGui"), workspace.CurrentCamera }) do
+            if r then pcall(function()
+                for _, o in ipairs(r:GetDescendants()) do
+                    if not o:IsDescendantOf(GUI) and (o:IsA("Highlight") or o:IsA("BillboardGui")) and o.Adornee then
+                        for _, p in ipairs(Players:GetPlayers()) do
+                            if p.Character and (o.Adornee == p.Character or o.Adornee:IsDescendantOf(p.Character)) then
+                                if not fr[p] then fr[p] = { HL = {}, TG = {} } end
+                                if not o:IsA("Highlight") or not hasBomb(p) then grabC(o, fr[p]) end; break
+                            end
+                        end
+                    end
+                end
+            end) end
+        end
+        Ext = fr
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        local hold, c = hasBomb(p), p.Character
+        local prev, loc = Cache[p] or { HL = {}, TG = {}, A = {} }, { HL = {}, TG = {} }
+        if c then
+            for _, ch in ipairs(c:GetChildren()) do if ch:IsA("Highlight") then grabC(ch, loc) end end
+            for _, d in ipairs(c:GetDescendants()) do if d:IsA("BillboardGui") then grabC(d, loc) end end
+        end
+        local ex = Ext[p]
+        if not hold then if ex then for _, v in ipairs(ex.HL) do table.insert(loc.HL, v) end end; if #loc.HL > 0 then prev.HL = loc.HL end end
+        if ex then for _, v in ipairs(ex.TG) do table.insert(loc.TG, v) end end
+        if #loc.TG > 0 then prev.TG = loc.TG elseif not hold then prev.TG = {} end
+        local a = {}
+        for k, v in pairs(p:GetAttributes()) do if hasA(k, { "team", "side", "squad", "party", "ally", "faction" }) and tostring(v) ~= "" then a[k] = tostring(v) end end
+        prev.A = a; Cache[p] = prev
+    end
+end
+local function isAlly(tg, cnt)
+    if tg == LP or Manual[tg.UserId] then return true end
+    if S.B and S.B.Det and cnt == 1 then return false end
+    if LP.Team ~= nil and tg.Team ~= nil then return LP.Team == tg.Team or LP.TeamColor == tg.TeamColor end
+    local m, t = Cache[LP] or { HL = {}, TG = {}, A = {} }, Cache[tg] or { HL = {}, TG = {}, A = {} }
+    for k, v in pairs(m.A) do if t.A[k] ~= nil then return v == t.A[k] end end
+    if #m.HL > 0 and #t.HL > 0 then return listM(m.HL, t.HL) end
+    if #t.HL > 0 and hasC(t.HL, cAlly) and not hasC(t.HL, cRed) then return true end
+    if #m.TG > 0 and #t.TG > 0 then return listM(m.TG, t.TG) end
+    if #t.TG > 0 and hasC(t.TG, cAlly) and not hasC(t.TG, cRed) then return true end
+    return false
+end
+local function scanNearby(isAuto)
+    local _, myH = getP(LP); if not myH then return end
+    local rad, found, arenaN, ign = RADS[Cfg.RadIdx], {}, 0, charIgn()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then
+            local _, h = getP(p)
+            if h and inArena(myH, h.Position, ign) then
+                arenaN = arenaN + 1
+                if (h.Position - myH.Position).Magnitude <= rad and math.abs(h.Position.Y - myH.Position.Y) <= 10 then table.insert(found, p) end
+            end
+        end
+    end
+    if isAuto and S.B and S.B.Det and arenaN == 1 then tClear(Manual); note("⚔️ جولة 1v1", Color3.fromRGB(255, 210, 115), 1.5); return end
+    if isAuto or #found > 0 then
+        tClear(Manual); for _, p in ipairs(found) do Manual[p.UserId] = true end
+        note(#found > 0 and ("🟢 حفظ " .. #found .. " صديق") or "⚔️ جولة فردية", #found > 0 and Color3.fromRGB(115, 255, 160) or Color3.fromRGB(255, 210, 115), 1.5)
+    else note("⚠️ لا يوجد حد قريب ضمن " .. rad, Color3.fromRGB(255, 200, 95), 1.5) end
+end
+local function resetRound()
+    tClear(Trail)
+    local _, _, mu = getP(LP)
+    releaseToUser(mu)
+    S.RoundStartAt = os.clock()
+    S.PathPts, S.PathTg, S.PathTargetPos, S.LockTgt, S.MemBomber, S.MemBomberH = nil, nil, nil, nil, nil, nil
+    S.BombTimer, S.RawTimer, S.RawTicks, S.IsDecimal, S.LastBTime = nil, nil, 0, false, nil
+    S.TacticDone, S.InTacticCycle, S.EarlyPass, S.TakeAttempted, S.JustPassedUntil = false, false, false, false, 0
+    S.Pacing, S.GiveCommitted, S.SmoothMode = false, false, false
+    S.JukeTgt, S.JukeFlips, S.JukeAngVel, S.NoBombSince = nil, 0, 0, 0
+end
+local function trigTeam()
+    resetRound()
+    if not (S.Run and S.Master and Cfg.AutoTeam) then return end
+    S.TpTok = S.TpTok + 1; local tk = S.TpTok
+    task.delay(0.75, function()
+        if not (S.Run and S.Master and Cfg.AutoTeam and S.TpTok == tk) then return end
+        local _, h = getP(LP); if h then detectB(h, true); scanNearby(true) end
+    end)
+end
+table.insert(Conns, LP.CharacterAdded:Connect(trigTeam))
+
+-- 5) نظام الأركان السلس + التهدئة بالقوس المستمر + المراوغة والعودة الحلزونية
+local function wallClr(pt, b)
+    if not (b and b.Det) then return 22, 22 end
+    return math.max(0, math.min(pt.X - b.MinX, b.MaxX - pt.X)), math.max(0, math.min(pt.Z - b.MinZ, b.MaxZ - pt.Z))
+end
+
+local function wallPen(pt, b)
+    if not (b and b.Det) then return 0 end
+    local dx, dz = wallClr(pt, b)
+    local md = math.min(b.W, b.D)
+    local wL = math.clamp(md * 0.18, 5.5, 9.0)
+    local cL = math.clamp(md * 0.30, 9.5, 15.5)
+    local pen = 0
+    if dx < wL then
+        local t = (wL - dx) / wL
+        pen = pen + (t * t) * 42.0
+    end
+    if dz < wL then
+        local t = (wL - dz) / wL
+        pen = pen + (t * t) * 42.0
+    end
+    if dx < cL and dz < cL then
+        local tx = (cL - dx) / cL
+        local tz = (cL - dz) / cL
+        pen = pen + (tx * tz) * 145.0
+    end
+    return pen
+end
+
+local function applyWallSlide(hrp, dir, ign, arenaStr)
+    if dir.Magnitude < 0.05 then return VZERO end
+    local d, rp = fU(dir), rpEx(ign)
+    local org = hrp.Position + Vector3.new(0, 1.5, 0)
+    local right = Vector3.new(-d.Z, 0, d.X)
+
+    local hL = workspace:Raycast(org - right * 1.25, d * 4.6, rp)
+    local hR = workspace:Raycast(org + right * 1.25, d * 4.6, rp)
+    local lBlk = hL and hL.Instance.CanCollide and not hL.Instance:IsA("TrussPart")
+    local rBlk = hR and hR.Instance.CanCollide and not hR.Instance:IsA("TrussPart")
+    if lBlk and not rBlk then
+        local dl = (hL.Position - (org - right * 1.25)).Magnitude
+        local push = math.clamp((4.6 - dl) / 4.6, 0.12, 0.58)
+        d = fU(d + right * push)
+    elseif rBlk and not lBlk then
+        local dr = (hR.Position - (org + right * 1.25)).Magnitude
+        local push = math.clamp((4.6 - dr) / 4.6, 0.12, 0.58)
+        d = fU(d - right * push)
+    end
+
+    local hC = workspace:Raycast(org, d * 4.2, rp)
+    if hC and hC.Instance.CanCollide and not hC.Instance:IsA("TrussPart") then
+        local n = Vector3.new(hC.Normal.X, 0, hC.Normal.Z)
+        if n.Magnitude > 0.05 then
+            n = n.Unit
+            local tang = d - n * d:Dot(n)
+            if tang.Magnitude > 0.08 then
+                d = fU(tang.Unit * 0.88 + n * 0.24)
+            end
+        end
+    end
+
+    local b = S.B
+    if b and b.Det and arenaStr and arenaStr > 0.05 then
+        local p = hrp.Position
+        local pad = math.clamp(math.min(b.W, b.D) * 0.15, 5.2, 8.8)
+        local cPad = pad * 1.45
+        local dMinX, dMaxX = p.X - b.MinX, b.MaxX - p.X
+        local dMinZ, dMaxZ = p.Z - b.MinZ, b.MaxZ - p.Z
+        local px, pz = 0, 0
+        if dMinX < pad then local t = (pad - dMinX) / pad; px = px + t * t end
+        if dMaxX < pad then local t = (pad - dMaxX) / pad; px = px - t * t end
+        if dMinZ < pad then local t = (pad - dMinZ) / pad; pz = pz + t * t end
+        if dMaxZ < pad then local t = (pad - dMaxZ) / pad; pz = pz - t * t end
+        if math.min(dMinX, dMaxX) < cPad and math.min(dMinZ, dMaxZ) < cPad then
+            local toCtr = fU(Vector3.new(b.CX - p.X, 0, b.CZ - p.Z))
+            local cx = (cPad - math.min(dMinX, dMaxX)) / cPad
+            local cz = (cPad - math.min(dMinZ, dMaxZ)) / cPad
+            local cw = cx * cz * 0.85
+            px = px + toCtr.X * cw
+            pz = pz + toCtr.Z * cw
+        end
+        if px ~= 0 or pz ~= 0 then
+            d = fU(d + Vector3.new(px, 0, pz) * arenaStr)
+        end
+    end
+    return d
+end
+
+local function steerTo(hrp, hum, tgP, ign, arenaStr, biasVec)
+    local base, d = fU(tgP - hrp.Position); if d < 0.1 then return VZERO end
+    local rp, org = rpEx(ign), hrp.Position + Vector3.new(0, 1.5, 0)
+    local right = Vector3.new(-base.Z, 0, base.X)
+    local probeD = math.min(5.4, math.max(2.6, d))
+
+    local hitC = workspace:Raycast(org, base * probeD, rp)
+    local hitL = workspace:Raycast(org - right * 1.2, base * math.min(4.6, probeD), rp)
+    local hitR = workspace:Raycast(org + right * 1.2, base * math.min(4.6, probeD), rp)
+    local fl = workspace:Raycast(hrp.Position + base * 4.2 + Vector3.new(0, 2, 0), Vector3.new(0, -18, 0), rp)
+
+    local cBlk = hitC and hitC.Instance.CanCollide and not hitC.Instance:IsA("TrussPart")
+    local lBlk = hitL and hitL.Instance.CanCollide and not hitL.Instance:IsA("TrussPart")
+    local rBlk = hitR and hitR.Instance.CanCollide and not hitR.Instance:IsA("TrussPart")
+
+    if (not cBlk) and fl then
+        local ft = workspace:Raycast(hrp.Position + Vector3.new(0, -1.4, 0), base * 3.5, rp)
+        if ft and ft.Instance.CanCollide and not ft.Instance:IsA("TrussPart") and hum then hum.Jump = true end
+        local dir = base
+        if lBlk and not rBlk then
+            local dl = (hitL.Position - (org - right * 1.2)).Magnitude
+            dir = fU(base + right * math.clamp((4.6 - dl) / 4.2, 0.16, 0.62))
+        elseif rBlk and not lBlk then
+            local dr = (hitR.Position - (org + right * 1.2)).Magnitude
+            dir = fU(base - right * math.clamp((4.6 - dr) / 4.2, 0.16, 0.62))
+        end
+        return applyWallSlide(hrp, dir, ign, arenaStr or 0)
+    end
+
+    if cBlk and fl and not workspace:Raycast(hrp.Position + Vector3.new(0, 3.1, 0), base * 4.8, rp) then
+        if hum then hum.Jump = true end
+        return base
+    end
+
+    local wallSlideCand = nil
+    if cBlk and hitC.Normal then
+        local n = Vector3.new(hitC.Normal.X, 0, hitC.Normal.Z)
+        if n.Magnitude > 0.05 then
+            n = n.Unit
+            local t1 = Vector3.new(-n.Z, 0, n.X)
+            local t2 = -t1
+            local s1 = t1:Dot(base) * 28 + (biasVec and t1:Dot(biasVec) * 14 or 0) + (S.CurDir.Magnitude > 0.1 and t1:Dot(S.CurDir) * 9 or 0)
+            local s2 = t2:Dot(base) * 28 + (biasVec and t2:Dot(biasVec) * 14 or 0) + (S.CurDir.Magnitude > 0.1 and t2:Dot(S.CurDir) * 9 or 0)
+            local chosenT = (s1 >= s2) and t1 or t2
+            local cand = fU(chosenT * 0.90 + n * 0.22)
+            if not workspace:Raycast(org, cand * 4.2, rp) and workspace:Raycast(hrp.Position + cand * 4.0 + Vector3.new(0, 2, 0), Vector3.new(0, -18, 0), rp) then
+                wallSlideCand = cand
+            end
+        end
+    end
+    if wallSlideCand then
+        return applyWallSlide(hrp, wallSlideCand, ign, arenaStr or 0)
+    end
+
+    local best, bSc, bS = nil, -math.huge, S.Side
+    for _, deg in ipairs({ 20, 40, 62, 85, 110 }) do
+        for _, sg in ipairs({ 1, -1 }) do
+            local r = math.rad(deg * sg)
+            local c, s = math.cos(r), math.sin(r)
+            local td = Vector3.new(base.X * c - base.Z * s, 0, base.X * s + base.Z * c)
+            local h = workspace:Raycast(org, td * 6.5, rp)
+            local clr = h and (h.Position - org).Magnitude or 6.5
+            local hasFl = workspace:Raycast(hrp.Position + td * 4.5 + Vector3.new(0, 2, 0), Vector3.new(0, -18, 0), rp) ~= nil
+            if clr >= 4.2 and hasFl then
+                local sc = td:Dot(base) * 38 + clr * 2.5
+                if biasVec then sc = sc + td:Dot(biasVec) * 14.0 end
+                if S.CurDir.Magnitude > 0.1 then sc = sc + td:Dot(S.CurDir) * 10.5 end
+                if sg == S.Side and os.clock() < S.SideAt then sc = sc + 4.5 end
+                if arenaStr and arenaStr > 0.05 then
+                    sc = sc - wallPen(hrp.Position + td * 5.5, S.B) * 0.25
+                end
+                if sc > bSc then bSc, best, bS = sc, td, sg end
+            end
+        end
+    end
+    if best then
+        if os.clock() > S.SideAt then S.Side, S.SideAt = bS, os.clock() + 0.35 end
+        return applyWallSlide(hrp, best.Unit, ign, arenaStr or 0)
+    end
+    return applyWallSlide(hrp, base, ign, arenaStr or 0)
+end
+
+local function chaseTo(hrp, hum, tgP, tgH, aimP, ign, arenaStr)
+    local aStr = arenaStr or 0
+    local myP, enP = hrp.Position, tgH.Position
+    local enV = fV(tgH)
+    local enVU = enV.Magnitude > 2.0 and enV.Unit or VZERO
+    local toMe = fU(myP - enP)
+    local clampedAim = clampAimToWall(enP, aimP, ign)
+
+    if hasLOS(myP, enP, ign) then
+        S.PathPts, S.PathTargetPos = nil, nil
+        return steerTo(hrp, hum, clampedAim, ign, aStr, enVU), false
+    end
+
+    local reEmergeP = clampAimToWall(enP, enP + enV * 0.34, ign)
+    local enemyComingBack = (enV.Magnitude > 2.4) and (toMe:Dot(enVU) > 0.28)
+    if enemyComingBack and hasLOS(myP, reEmergeP, ign) then
+        S.PathPts, S.PathTargetPos = nil, nil
+        S.SideAt = 0
+        return steerTo(hrp, hum, reEmergeP, ign, aStr, enVU), false
+    end
+
+    if S.PathPts then
+        local invalid = (S.PathTg ~= tgP)
+        if not invalid then
+            local endPos = S.PathPts[#S.PathPts].Position
+            if fD(endPos, enP) > 5.5 then
+                invalid = true
+            elseif enemyComingBack then
+                invalid = true
+            elseif enV.Magnitude > 3.0 then
+                local toPathEnd = fU(endPos - myP)
+                if toPathEnd:Dot(enVU) < -0.35 then
+                    invalid = true
+                end
+            end
+        end
+        if invalid then
+            S.PathPts, S.PathTargetPos = nil, nil
+            S.SideAt = 0
+        end
+    end
+
+    local now = os.clock()
+    local cadence = S.PathPts and 0.18 or 0.11
+    if not S.PathBusy and (now - S.PathAt) >= cadence then
+        S.PathBusy, S.PathAt, S.PathTg = true, now, tgP
+        local reqGoal = clampAimToWall(enP, enP + enV * 0.20, ign)
+        task.spawn(function()
+            local ok, pts = pcall(function()
+                local pa = PathfindingService:CreatePath({ AgentRadius = 1.9, AgentHeight = 5.0, AgentCanJump = true, WaypointSpacing = 3.2 })
+                pa:ComputeAsync(myP, reqGoal)
+                if pa.Status == Enum.PathStatus.Success then return pa:GetWaypoints() end
+            end)
+            if ok and pts and #pts >= 2 then
+                if tgH and tgH.Parent and fD(pts[#pts].Position, tgH.Position) <= 7.5 then
+                    S.PathPts, S.PathIdx, S.PathTargetPos = pts, 2, tgH.Position
+                else
+                    S.PathPts = nil
+                end
+            else
+                S.PathPts = nil
+            end
+            S.PathBusy = false
+        end)
+    end
+
+    if S.PathPts and S.PathTg == tgP then
+        while S.PathIdx < #S.PathPts and fD(myP, S.PathPts[S.PathIdx].Position) < 3.6 do
+            S.PathIdx = S.PathIdx + 1
+        end
+        while S.PathIdx < #S.PathPts do
+            local nxt = S.PathPts[S.PathIdx + 1]
+            if nxt.Action ~= Enum.PathWaypointAction.Jump and hasLOS(myP, nxt.Position, ign) and fD(myP, nxt.Position) <= 14 then
+                S.PathIdx = S.PathIdx + 1
+            else
+                break
+            end
+        end
+        local wp = S.PathPts[S.PathIdx]
+        if wp then
+            if wp.Action == Enum.PathWaypointAction.Jump and hum then hum.Jump = true end
+            return steerTo(hrp, hum, wp.Position, ign, aStr, enVU), true
+        end
+    end
+
+    if enemyComingBack then
+        return steerTo(hrp, hum, reEmergeP, ign, aStr, enVU), true
+    end
+    local tr = Trail[tgP]
+    if tr then
+        for i = #tr, 1, -1 do
+            if fD(myP, tr[i]) >= 2.2 and fD(tr[i], enP) <= 10.5 and hasLOS(myP, tr[i], ign) then
+                return steerTo(hrp, hum, tr[i], ign, aStr, enVU), true
+            end
+        end
+    end
+    return steerTo(hrp, hum, clampedAim, ign, aStr, enVU), true
+end
+
+local function updateEnemyJuke(tgP, enV, now)
+    if S.JukeTgt ~= tgP then
+        S.JukeTgt, S.JukeLastV, S.JukeLastAt, S.JukeFlips, S.JukeAngVel = tgP, enV, now, 0, 0
+        return
+    end
+    local dt = now - S.JukeLastAt
+    if dt < 0.025 then return end
+    if enV.Magnitude > 3.0 and S.JukeLastV.Magnitude > 3.0 then
+        local u1, u2 = S.JukeLastV.Unit, enV.Unit
+        local dot = math.clamp(u1:Dot(u2), -1, 1)
+        local ang = math.acos(dot)
+        local crossY = u1.X * u2.Z - u1.Z * u2.X
+        local instAngVel = (crossY >= 0 and 1 or -1) * (ang / dt)
+        if dot < 0.35 or (math.abs(S.JukeAngVel) > 1.2 and instAngVel * S.JukeAngVel < -1.0) then
+            S.JukeFlips = math.min(5.0, S.JukeFlips + 1.25)
+        end
+        S.JukeAngVel = S.JukeAngVel * 0.62 + math.clamp(instAngVel, -8.5, 8.5) * 0.38
+    else
+        S.JukeAngVel = S.JukeAngVel * 0.7
+    end
+    S.JukeFlips = math.max(0, S.JukeFlips - dt * 1.15)
+    S.JukeLastV, S.JukeLastAt = enV, now
+end
+
+local function antiJukeIntercept(hrp, hum, tgP, tgH, ign, modeTag)
+    local myP, enP = hrp.Position, tgH.Position
+    local enV = fV(tgH)
+    local dist = fD(myP, enP)
+    local mySpd = math.max(16, hum.WalkSpeed)
+    updateEnemyJuke(tgP, enV, os.clock())
+
+    local aimP, turnRate, lbl
+    if dist <= 6.2 then
+        aimP = enP + enV * 0.05
+        turnRate, lbl = 19.5, "🧲 لزق مباشر"
+    elseif S.JukeFlips >= 1.25 then
+        aimP = enP + enV * 0.04
+        turnRate, lbl = 18.0, "⚡ كسر الزجزاج"
+    elseif math.abs(S.JukeAngVel) >= 1.10 and enV.Magnitude > 5.0 then
+        local tPred = math.clamp(dist / (mySpd * 1.28), 0.12, 0.36)
+        local predAng = math.clamp(S.JukeAngVel * tPred * 0.55, -1.10, 1.10)
+        local cs, sn = math.cos(predAng), math.sin(predAng)
+        local rotV = Vector3.new(enV.X * cs - enV.Z * sn, 0, enV.X * sn + enV.Z * cs)
+        local sgn = S.JukeAngVel >= 0 and 1 or -1
+        local vU = enV.Unit
+        local inward = Vector3.new(-vU.Z * sgn, 0, vU.X * sgn) * math.clamp(dist * 0.20, 1.0, 2.8)
+        aimP = enP + rotV * tPred + inward
+        turnRate, lbl = 16.5, "📐 قطع الدوران"
+    else
+        local tLead = math.clamp(dist / (mySpd * 1.35), 0.09, 0.32)
+        aimP = enP + enV * tLead
+        turnRate, lbl = 15.0, modeTag or "🔥 اعتراض"
+    end
+
+    aimP = clampAimToWall(enP, aimP, ign)
+    local dir, wrapped = chaseTo(hrp, hum, tgP, tgH, aimP, ign, 0)
+    return dir, turnRate, lbl .. (wrapped and " ↪️" or "")
+end
+
+-- محرك التهدئة وتجهيز التكتيك بقوس مستمر (بدون وقفة أو تقطيع أو انقلاب 180°)
+local function smoothPaceToEnemy(hrp, hum, eb, ebh, timeToTake, ign)
+    local myP, enP = hrp.Position, ebh.Position
+    local enV = fV(ebh)
+    local toEn, dist = fU(enP - myP)
+    if dist < 0.05 then toEn = VX end
+    local mySpd = math.max(15, hum.WalkSpeed)
+    local awaySpd = enV:Dot(toEn)
+    local now = os.clock()
+    local rp = rpEx(ign)
+    local org = myP + Vector3.new(0, 1.5, 0)
+    local b = S.B
+
+    -- لو فيه جدار بيننا وبين حامل القنبلة نلف بسلاسة حوله أولاً
+    if dist > 8.5 and not hasLOS(myP, enP, ign) then
+        local dir = chaseTo(hrp, hum, eb, ebh, clampAimToWall(enP, enP + enV * 0.18, ign), ign, 0)
+        return dir, 11.5, false
+    end
+
+    -- نسبة الاقتراب المطلوبة حسب الوقت المتبقي (تتحول تدريجياً لقوس يغلق نحو العدو)
+    local vNeed = (dist - 3.6) / math.max(0.18, timeToTake)
+    local myRadialNeed = vNeed + awaySpd * 0.85
+    local radialRatio = math.clamp(myRadialNeed / mySpd, -0.52, 1.0)
+
+    -- حماية ناعمة ضد اللمس المبكر قبل وقت الأخذ بدون وقفة مفاجئة
+    if timeToTake > 0.28 then
+        if dist < 6.4 then
+            radialRatio = math.min(radialRatio, -0.34)
+        elseif dist < 7.6 then
+            radialRatio = math.min(radialRatio, 0.05)
+        end
+    end
+
+    local tanRatio = math.sqrt(math.max(0, 1 - radialRatio * radialRatio))
+    local tanCur = Vector3.new(-toEn.Z * S.PaceSide, 0, toEn.X * S.PaceSide)
+    local tanAlt = -tanCur
+
+    -- تثبيت جهة القوس لمنع أي تذبذب (لا يقلب الجهة إلا إذا اقتربنا من جدار والجهة الأخرى مفتوحة)
+    local probeCur = fU(toEn * radialRatio + tanCur * tanRatio)
+    local probeAlt = fU(toEn * radialRatio + tanAlt * tanRatio)
+    local hCur = workspace:Raycast(org, probeCur * 11, rp)
+    local clrCur = hCur and (hCur.Position - org).Magnitude or 11
+    local hAlt = workspace:Raycast(org, probeAlt * 11, rp)
+    local clrAlt = hAlt and (hAlt.Position - org).Magnitude or 11
+    local penCur = wallPen(myP + probeCur * 6.5, b)
+    local penAlt = wallPen(myP + probeAlt * 6.5, b)
+
+    if (clrCur < 4.8 or penCur > 65) and (clrAlt > clrCur + 1.4 or penAlt + 22 < penCur) and now >= S.PaceLockUntil then
+        S.PaceSide = -S.PaceSide
+        S.PaceLockUntil = now + 0.85
+        tanCur = tanAlt
+    end
+
+    local desired = fU(toEn * radialRatio + tanCur * tanRatio)
+    local hDes = workspace:Raycast(org, desired * 6.5, rp)
+    local flDes = workspace:Raycast(myP + desired * 4.5 + Vector3.new(0, 2, 0), Vector3.new(0, -18, 0), rp)
+    if (hDes and hDes.Instance.CanCollide and not hDes.Instance:IsA("TrussPart")) or not flDes then
+        local bestD, bestSc = nil, -math.huge
+        for _, deg in ipairs({ 14, -14, 28, -28, 45, -45, 68, -68, 92, -92 }) do
+            local r = math.rad(deg)
+            local cs, sn = math.cos(r), math.sin(r)
+            local cand = Vector3.new(desired.X * cs - desired.Z * sn, 0, desired.X * sn + desired.Z * cs).Unit
+            local hc = workspace:Raycast(org, cand * 8.5, rp)
+            local cc = hc and (hc.Position - org).Magnitude or 8.5
+            local flc = workspace:Raycast(myP + cand * 4.5 + Vector3.new(0, 2, 0), Vector3.new(0, -18, 0), rp) ~= nil
+            if cc >= 4.2 and flc then
+                local sc = cand:Dot(desired) * 36 + cc * 2.5 - wallPen(myP + cand * 6, b) * 0.55
+                if S.CurDir.Magnitude > 0.1 then sc = sc + cand:Dot(S.CurDir) * 14.0 end
+                if sc > bestSc then bestSc, bestD = sc, cand end
+            end
+        end
+        if bestD then desired = bestD end
+    end
+
+    local finalDir = applyWallSlide(hrp, desired, ign, 0.45)
+    local ft = workspace:Raycast(myP + Vector3.new(0, -1.4, 0), finalDir * 3.4, rp)
+    if ft and ft.Instance.CanCollide and not ft.Instance:IsA("TrussPart") and hum then hum.Jump = true end
+
+    return finalDir, 9.2, true
+end
+
+-- محرك المراوغة والعودة الحلزونية الناعمة للتسليم (دقة 3° بدون تقطيع)
+local function proTacticJuke(hrp, hum, tgt, enemies, remTime, ign)
+    local myP, enP = hrp.Position, tgt.H.Position
+    local enV = fV(tgt.H)
+    local toEn, dist = fU(enP - myP)
+    if dist < 0.05 then toEn = VX end
+    local awaySpd = enV:Dot(toEn)
+    local enPred = clampAimToWall(enP, enP + enV * math.clamp(dist / 30, 0.12, 0.32), ign)
+    local now = os.clock()
+    local rp = rpEx(ign)
+    local org = myP + Vector3.new(0, 1.5, 0)
+    local b = S.B
+
+    -- تدرّج العودة للعدو في آخر 0.65ث قبل التسليم (بدل التحول المفاجئ)
+    local retFrac = math.clamp(1 - (remTime / 0.65), 0, 1)
+
+    local idealD = 8.4 + math.clamp(remTime * 0.85, 0, 2.2)
+    if awaySpd < -2.0 then
+        idealD = idealD + 1.8
+    elseif awaySpd > 6.0 then
+        idealD = math.max(8.0, idealD - 0.6)
+    end
+    idealD = idealD * (1 - retFrac) + 5.6 * retFrac
+    local noTouchFloor = 7.3 * (1 - retFrac) + 4.6 * retFrac
+
+    if dist > 16.0 then
+        local dir = chaseTo(hrp, hum, tgt.P, tgt.H, enPred, ign, 0)
+        return dir, 12.5, "✂️ لحاق بجيب المراوغة"
+    end
+
+    local tanCur = Vector3.new(-toEn.Z * S.JukePhase, 0, toEn.X * S.JukePhase)
+    local tanAlt = -tanCur
+    local curH = workspace:Raycast(org, tanCur * 10, rp)
+    local curClr = curH and (curH.Position - org).Magnitude or 10
+    local altH = workspace:Raycast(org, tanAlt * 10, rp)
+    local altClr = altH and (altH.Position - org).Magnitude or 10
+    local curWall = wallPen(myP + tanCur * 7, b)
+    local altWall = wallPen(myP + tanAlt * 7, b)
+
+    if (curClr < 5.2 or curWall > 55) and altClr > curClr + 1.5 then
+        S.JukePhase = -S.JukePhase
+        S.JukeFlipAt = now + 0.72
+        tanCur = tanAlt
+    elseif remTime > 0.70 and now >= S.JukeFlipAt and dist >= 7.8 then
+        if altClr >= 6.8 and altWall < 45 then
+            S.JukePhase = -S.JukePhase
+            tanCur = tanAlt
+        end
+        S.JukeFlipAt = now + 0.58 + math.random() * 0.30
+    end
+
+    local function evalAngle(r)
+        local cand = Vector3.new(math.cos(r), 0, math.sin(r))
+        local h = workspace:Raycast(org, cand * 12, rp)
+        local clr = h and (h.Position - org).Magnitude or 12
+        local hasFl = workspace:Raycast(myP + cand * 4.5 + Vector3.new(0, 2, 0), Vector3.new(0, -18, 0), rp) ~= nil
+
+        local stepDist = math.min(math.max(1.5, clr - 1.2), 6.4)
+        local np = myP + cand * stepDist
+        local nd = fD(np, enPred)
+        local sc = clr * 2.2 - wallPen(np, b) * (1.15 - retFrac * 0.55)
+        if not hasFl then sc = sc - 140 end
+        if clr < 3.6 then sc = sc - (3.6 - clr) * 45 end
+
+        if nd < noTouchFloor then
+            sc = sc - (noTouchFloor - nd) * (52.0 * (1 - retFrac * 0.55))
+        elseif nd > idealD + 2.4 then
+            sc = sc - (nd - (idealD + 2.4)) * 15.0
+        else
+            sc = sc - math.abs(nd - idealD) * 7.2
+        end
+
+        -- تحول ناعم من الدوران الجانبي إلى القوس الراجع للعدو
+        sc = sc + cand:Dot(tanCur) * (16.5 * (1 - retFrac * 0.65)) + cand:Dot(toEn) * (18.5 * retFrac)
+
+        if b and b.Det and retFrac < 0.7 then
+            local ctr = Vector3.new(b.CX, myP.Y, b.CZ)
+            sc = sc - fD(np, ctr) * (0.65 * (1 - retFrac))
+        end
+
+        for _, other in ipairs(enemies) do
+            if other.P ~= tgt.P then
+                local od = fD(np, other.H.Position)
+                if od < 8.4 then
+                    sc = sc - (8.4 - od) * 34.0
+                end
+            end
+        end
+
+        if S.CurDir.Magnitude > 0.1 then
+            sc = sc + cand:Dot(S.CurDir) * 13.0
+        end
+        return sc, cand
+    end
+
+    -- مسح أولي 24 زاوية ثم تنعيم دقيق بدقة 3° لمنع أي تدرّج خشن
+    local bestAng, bestD, bestSc = 0, nil, -math.huge
+    for i = 0, 23 do
+        local r = (i / 24) * (math.pi * 2)
+        local sc, cand = evalAngle(r)
+        if sc > bestSc then bestSc, bestD, bestAng = sc, cand, r end
+    end
+    for _, offDeg in ipairs({ -9, -6, -3, 3, 6, 9 }) do
+        local r = bestAng + math.rad(offDeg)
+        local sc, cand = evalAngle(r)
+        if sc > bestSc then bestSc, bestD, bestAng = sc, cand, r end
+    end
+
+    local finalDir = applyWallSlide(hrp, bestD or tanCur, ign, 0.72 * (1 - retFrac * 0.65))
+    local ft = workspace:Raycast(myP + Vector3.new(0, -1.4, 0), finalDir * 3.4, rp)
+    if ft and ft.Instance.CanCollide and not ft.Instance:IsA("TrussPart") and hum then hum.Jump = true end
+
+    local evading = (retFrac < 0.15) and (dist < 7.8 or awaySpd < -2.0)
+    local rate = evading and 15.5 or (retFrac > 0.15 and 11.2 or 10.6)
+    local lbl = retFrac > 0.15 and "🌀 عودة سلسة للتسليم" or (evading and "🌀 مراوغة تفادي فوري" or "🎭 تمويه وظل لاصق")
+    return finalDir, rate, lbl
+end
+
+local function proEmergencyEscape(hrp, hum, enH, ign)
+    local myP, enP = hrp.Position, enH.Position
+    local enV = fV(enH)
+    local curD = fD(myP, enP)
+    local enPred = clampAimToWall(enP, enP + enV * math.clamp(curD / 26, 0.12, 0.40), ign)
+    local away = fU(myP - enPred)
+    if away.Magnitude < 0.05 then away = VX end
+
+    local b = S.B
+    local rp = rpEx(ign)
+    local org = myP + Vector3.new(0, 1.5, 0)
+    local dxW, dzW = wallClr(myP, b)
+    local inCorner = (b and b.Det and dxW < 10.5 and dzW < 10.5)
+
+    local bestD, bestSc = nil, -math.huge
+    for i = 0, 23 do
+        local r = (i / 24) * (math.pi * 2)
+        local cand = Vector3.new(math.cos(r), 0, math.sin(r))
+        local h = workspace:Raycast(org, cand * 14, rp)
+        local clr = h and (h.Position - org).Magnitude or 14
+        local hasFl = workspace:Raycast(myP + cand * 4.5 + Vector3.new(0, 2, 0), Vector3.new(0, -20, 0), rp) ~= nil
+
+        local step = math.min(math.max(2.0, clr - 1.2), 8.2)
+        local np = myP + cand * step
+        local newD = fD(np, enPred)
+
+        local sc = newD * 5.2 + clr * 2.8 - wallPen(np, b) * 1.20
+        if not hasFl then sc = sc - 160 end
+        if clr < 3.8 then sc = sc - (3.8 - clr) * 48 end
+
+        if b and b.Det then
+            local ctrD = fD(np, Vector3.new(b.CX, myP.Y, b.CZ))
+            sc = sc - ctrD * (inCorner and 1.35 or 0.50)
+        end
+
+        if enV.Magnitude > 2.5 then
+            sc = sc - enV.Unit:Dot(cand) * 7.5
+        end
+
+        if S.CurDir.Magnitude > 0.1 then
+            sc = sc + cand:Dot(S.CurDir) * 15.0
+        end
+
+        if sc > bestSc then bestSc, bestD = sc, cand end
+    end
+
+    local finalD = applyWallSlide(hrp, bestD or away, ign, 0.85)
+    local ft = workspace:Raycast(myP + Vector3.new(0, -1.4, 0), finalD * 3.5, rp)
+    if ft and ft.Instance.CanCollide and not ft.Instance:IsA("TrussPart") and hum then hum.Jump = true end
+    return finalD
+end
+
+local function pickLockedTarget(enemies)
+    if #enemies == 0 then S.LockTgt = nil; return nil end
+    local lockedItem, closestItem = nil, nil
+    for _, en in ipairs(enemies) do
+        if not closestItem or en.D < closestItem.D then closestItem = en end
+        if S.LockTgt and en.P == S.LockTgt then lockedItem = en end
+    end
+    if lockedItem then
+        if closestItem and closestItem.P ~= lockedItem.P and closestItem.D < 8.5 and lockedItem.D > closestItem.D + 9.0 then
+            S.LockTgt = closestItem.P
+            return closestItem
+        end
+        return lockedItem
+    end
+    S.LockTgt = closestItem.P
+    return closestItem
+end
+
+-- 6) أزرار الواجهة
+local function clearESP() ESPBox:ClearAllChildren(); tClear(ESPMap) end
+
+MasterBtn.MouseButton1Click:Connect(function()
+    S.Master = not S.Master
+    if S.Master then
+        MasterBtn.BackgroundColor3, MasterBtn.Text = Color3.fromRGB(36, 160, 88), "vPro 2.6 ON"
+        resetRound(); S.StuckP, S.StuckAt = nil, os.clock(); ensureTouchVisible()
+        note("👑 تفعيل vPro 2.6 (تهدئة وعودة سلسة بدون تقطيع)", Color3.fromRGB(120, 255, 165), 1.5)
+    else
+        MasterBtn.BackgroundColor3, MasterBtn.Text = Color3.fromRGB(150, 45, 52), "vPro 2.6 OFF"
+        local _, _, mu = getP(LP)
+        releaseToUser(mu)
+        S.HadB, S.InTacticCycle, S.EarlyPass, S.TakeAttempted = false, false, false, false
+        clearESP()
+        Stat.Text, Stat.TextColor3 = "متوقف (اضغط vPro 2.6 ON)", Color3.fromRGB(205, 215, 230)
+    end
+end)
+ArrowBtn.MouseButton1Click:Connect(function()
+    Cfg.Open = not Cfg.Open
+    Panel.Visible = Cfg.Open
+    ArrowBtn.Text = Cfg.Open and "▲" or "▼"
+end)
+
+addToggle("🎯 التكتيك (مراوغة + كسر + ETA)", Cfg.Tactic, function(v) Cfg.Tactic = v end)
+local syncTake, syncGive
+syncTake = addStepper("⏱️ وقت الأخذ (حد 7)", function() return Cfg.TakeSec end, function(v)
+    Cfg.TakeSec = math.clamp(v, 1.0, 7.0)
+    if Cfg.GiveSec > Cfg.TakeSec then
+        Cfg.GiveSec = Cfg.TakeSec
+        if syncGive then syncGive() end
+    end
+end, 1.0, 7.0, 0.5)
+syncGive = addStepper("💣 وقت الإعطاء (حد 7)", function() return Cfg.GiveSec end, function(v)
+    Cfg.GiveSec = math.clamp(v, 0.5, 7.0)
+    if Cfg.GiveSec > Cfg.TakeSec then
+        Cfg.TakeSec = Cfg.GiveSec
+        if syncTake then syncTake() end
+    end
+end, 0.5, 7.0, 0.5)
+
+addToggle("🚨 هروب تلقائي (2.5ث ← الانفجار)", Cfg.PanicEsc, function(v) Cfg.PanicEsc = v end)
+addToggle("🤝 فريق تلقائي عند الدخول", Cfg.AutoTeam, function(v) Cfg.AutoTeam = v end)
+addToggle("🔒 قفل المشي أثناء التكتيك فقط", Cfg.Lock, function(v) Cfg.Lock = v; ensureTouchVisible() end)
+addToggle("👁️ رادار الأعداء (ESP)", Cfg.ESP, function(v) Cfg.ESP = v; if not v then clearESP() end end)
+
+local NearBtn = addBtn("🤝 القريبين = فريقي (" .. RADS[Cfg.RadIdx] .. ")", Color3.fromRGB(28, 132, 122), function() scanNearby(false) end)
+local Row = mk("Frame", { Size = UDim2.new(1, -4, 0, 24), BackgroundTransparency = 1 }, Scroll)
+local RadBtn = mk("TextButton", {
+    Size = UDim2.new(0.49, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(48, 86, 118),
+    Font = Enum.Font.GothamSemibold, TextSize = 10, TextColor3 = Color3.new(1, 1, 1), Text = "📏 المدى: " .. RADS[Cfg.RadIdx]
+}, Row)
+rC(RadBtn, 6)
+RadBtn.MouseButton1Click:Connect(function()
+    Cfg.RadIdx = (Cfg.RadIdx % #RADS) + 1
+    local r = RADS[Cfg.RadIdx]
+    RadBtn.Text, NearBtn.Text = "📏 المدى: " .. r, "🤝 القريبين = فريقي (" .. r .. ")"
+end)
+local ClrBtn = mk("TextButton", {
+    Size = UDim2.new(0.49, 0, 1, 0), Position = UDim2.new(0.51, 0, 0, 0),
+    BackgroundColor3 = Color3.fromRGB(130, 56, 62), Font = Enum.Font.GothamSemibold,
+    TextSize = 10, TextColor3 = Color3.new(1, 1, 1), Text = "🧹 مسح الفريق"
+}, Row)
+rC(ClrBtn, 6)
+ClrBtn.MouseButton1Click:Connect(function() tClear(Manual); note("🧹 تم مسح الفريق", Color3.fromRGB(255, 190, 130), 1.5) end)
+
+local function stopAll()
+    local _, _, mu = getP(LP)
+    releaseToUser(mu)
+    S.Run, S.Master = false, false
+    pcall(function() if CtrlMod and CtrlMod._tbPro26Orig then CtrlMod.moveFunction = CtrlMod._tbPro26Orig; CtrlMod._tbPro26Orig = nil end end)
+    pcall(function() if CtrlMod then CtrlMod:Enable() end end); ensureTouchVisible()
+    pcall(function() RunService:UnbindFromRenderStep(BIND) end)
+    for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
+    tClear(Guis); tClear(Ticks); tClear(Trail)
+    pcall(function() GUI:Destroy() end)
+end
+addBtn("✖ إغلاق السكربت", Color3.fromRGB(160, 46, 52), stopAll)
+
+-- 7) الحلقة الرئيسية
+local function dropESP(p)
+    local e = ESPMap[p]
+    if e then pcall(function() e.HL:Destroy(); e.BB:Destroy() end); ESPMap[p] = nil end
+end
+table.insert(Conns, Players.PlayerRemoving:Connect(function(p)
+    dropESP(p)
+    if S.LockTgt == p then S.LockTgt = nil end
+    if S.PanicBomber == p then S.PanicBomber = nil end
+    Cache[p], Ext[p], Manual[p.UserId], Trail[p] = nil, nil, nil, nil
+end))
+
+task.spawn(function()
+    while S.Run do
+        local ok, err = pcall(function()
+            local mc, mh, mu = getP(LP)
+            if not mc then
+                releaseToUser(nil)
+                S.LastPos, S.HadB, S.LockTgt, S.InTacticCycle, S.EarlyPass, S.TakeAttempted = nil, false, nil, false, false, false
+                return
+            end
+            if S.LastPos and (mh.Position - S.LastPos).Magnitude > 24 then trigTeam() end
+            S.LastPos = mh.Position
+            if not S.Master then releaseToUser(mu); return end
+
+            updateTeams(); detectB(mh, false)
+            local ign = charIgn()
+            local list, enemies = {}, {}
+
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP then
+                    local c, h = getP(p)
+                    if h and inArena(mh, h.Position, ign) then
+                        updateTrail(p, h.Position)
+                        table.insert(list, { P = p, C = c, H = h })
+                    else
+                        Trail[p] = nil; dropESP(p)
+                    end
+                end
+            end
+
+            local cnt, now = #list, os.clock()
+            local myB = hasBomb(LP)
+            local eb, ebh, ebd, ac, ec = nil, nil, math.huge, 0, 0
+
+            for _, it in ipairs(list) do
+                local p, c, h = it.P, it.C, it.H
+                local al, hb, d = isAlly(p, cnt), hasBomb(p), (h.Position - mh.Position).Magnitude
+                local dy = h.Position.Y - mh.Position.Y
+                local arrow = dy > 5.0 and "▲" or (dy < -5.0 and "▼" or "●")
+                if al then
+                    ac = ac + 1
+                else
+                    ec = ec + 1
+                    table.insert(enemies, { P = p, H = h, D = d, HB = hb })
+                    if hb and d < ebd then ebd, eb, ebh = d, p, h end
+                end
+                if Cfg.ESP then
+                    local e = ESPMap[p]
+                    if not e or not e.HL.Parent then
+                        local hl = mk("Highlight", { FillTransparency = 0.65, OutlineTransparency = 0 }, ESPBox)
+                        local bb = mk("BillboardGui", { Size = UDim2.new(0, 140, 0, 22), StudsOffset = Vector3.new(0, 3.2, 0), AlwaysOnTop = true }, ESPBox)
+                        local lb = mk("TextLabel", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 11, TextStrokeTransparency = 0.2 }, bb)
+                        e = { HL = hl, BB = bb, LB = lb }; ESPMap[p] = e
+                    end
+                    e.HL.Adornee, e.BB.Adornee = c, h
+                    if al then
+                        e.HL.FillColor, e.LB.TextColor3, e.LB.Text = Color3.fromRGB(50, 220, 110), Color3.fromRGB(100, 255, 145), "🟢" .. arrow .. " " .. math.floor(d)
+                    elseif hb then
+                        e.HL.FillColor, e.LB.TextColor3, e.LB.Text = Color3.fromRGB(255, 35, 35), Color3.fromRGB(255, 85, 85), "💣" .. arrow .. " " .. math.floor(d)
+                    elseif S.LockTgt == p and myB then
+                        e.HL.FillColor, e.LB.TextColor3, e.LB.Text = Color3.fromRGB(255, 140, 35), Color3.fromRGB(255, 175, 70), "🎯" .. arrow .. " " .. math.floor(d)
+                    else
+                        local col = dy > 5.0 and Color3.fromRGB(255, 220, 75) or (dy < -5.0 and Color3.fromRGB(95, 215, 255) or Color3.fromRGB(255, 235, 160))
+                        e.HL.FillColor, e.LB.TextColor3, e.LB.Text = col, col, arrow .. " " .. p.DisplayName .. " " .. math.floor(d)
+                    end
+                end
+            end
+
+            local memGrace = (S.PanicEsc and S.LastBTime and S.LastBTime <= 1.2) and 0.12 or 0.38
+            if ebh then
+                S.MemBomber, S.MemBomberH, S.MemBomberAt = eb, ebh, now
+            elseif not myB and S.MemBomberH and S.MemBomberH.Parent and getP(S.MemBomber) and inArena(mh, S.MemBomberH.Position, ign) and (now - S.MemBomberAt) <= memGrace then
+                eb, ebh, ebd = S.MemBomber, S.MemBomberH, (S.MemBomberH.Position - mh.Position).Magnitude
+            end
+
+            if not myB and not ebh then
+                if S.NoBombSince == 0 then S.NoBombSince = now end
+                if (now - S.NoBombSince) >= 0.35 then
+                    S.TacticDone, S.TakeAttempted, S.GiveCommitted, S.RawTicks = false, false, false, 0
+                end
+            else
+                S.NoBombSince = 0
+            end
+
+            if S.HadB and not myB then
+                onBombLeftMe(mu)
+            elseif not S.HadB and myB then
+                S.PanicEsc, S.PanicBomber = false, nil
+                if S.Taking or S.TakeAttempted then
+                    S.InTacticCycle = true
+                    S.EarlyPass = false
+                else
+                    S.InTacticCycle = false
+                end
+                S.Taking = false
+                S.Pacing = false
+                S.TakeAttempted = false
+                S.GiveCommitted = false
+                S.JukeFlipAt = now + 0.55
+            end
+            S.HadB = myB
+
+            local holder = myB and LP or eb
+            local bTime = readBombTimer(holder)
+            local timerReset = false
+            if bTime ~= nil then
+                if S.LastBTime and bTime > S.LastBTime + 1.8 then
+                    timerReset = true
+                    S.TacticDone, S.TakeAttempted, S.GiveCommitted = false, false, false
+                elseif bTime > Cfg.TakeSec + 2.4 then
+                    S.TacticDone, S.TakeAttempted, S.GiveCommitted = false, false, false
+                end
+                S.LastBTime = bTime
+            end
+
+            if S.PanicEsc then
+                if myB or timerReset or (bTime ~= nil and bTime > PANIC_SEC + 1.8) or (now - S.PanicAt) > 4.2 then
+                    S.PanicEsc, S.PanicBomber, S.PanicNoBombSince = false, nil, 0
+                    S.TacticDone, S.TakeAttempted = false, false
+                elseif not ebh then
+                    if S.PanicNoBombSince == 0 then S.PanicNoBombSince = now end
+                    if (now - S.PanicNoBombSince) >= 0.16 then
+                        S.PanicEsc, S.PanicBomber, S.PanicNoBombSince = false, nil, 0
+                        S.TacticDone, S.TakeAttempted = false, false
+                        note("💥 انفجرت القنبلة — رجع لك التحكم الحر", Color3.fromRGB(130, 255, 175), 1.4)
+                    end
+                else
+                    S.PanicNoBombSince = 0
+                    S.PanicBomber = eb
+                end
+            end
+
+            if (not myB) and (not S.PanicEsc) and Cfg.PanicEsc and ebh and (not S.TacticDone) and bTime ~= nil and bTime <= PANIC_SEC then
+                S.Taking = false
+                S.Pacing = false
+                S.TakeAttempted = false
+                S.PanicEsc = true
+                S.PanicBomber = eb
+                S.PanicAt = now
+                S.PanicNoBombSince = 0
+            end
+
+            local tStr = bTime and string.format("⏱️%.1fث", bTime) or ""
+            local goalDir, drive, turnRate, smoothMode, canS = VZERO, false, 10.5, false, (now >= S.NoteUntil)
+
+            if myB then
+                S.Mode = "chase"
+                S.Pacing = false
+                local tgt = pickLockedTarget(enemies)
+                if tgt then
+                    drive = true
+                    local enP = tgt.H.Position
+                    local dist = fD(mh.Position, enP)
+
+                    local spawnedWithBomb = (now - S.RoundStartAt) <= 1.6 and (not S.InTacticCycle)
+                    local isEarlyBomb = false
+                    if Cfg.Tactic and bTime ~= nil then
+                        if spawnedWithBomb or ((not S.InTacticCycle) and bTime > (Cfg.TakeSec + 0.60)) then
+                            isEarlyBomb = true
+                            S.EarlyPass = true
+                        else
+                            S.InTacticCycle = true
+                            S.EarlyPass = false
+                        end
+                    end
+
+                    local holding = false
+                    if Cfg.Tactic and (not isEarlyBomb) and (not S.GiveCommitted) and bTime ~= nil and Cfg.GiveSec < Cfg.TakeSec then
+                        local closeExtra = math.clamp((dist - 4.2) / 14.5, 0.16, 0.95)
+                        if dist > 18 then
+                            closeExtra = math.clamp((dist - 4.2) / 12.0, 0.95, 1.45)
+                        end
+                        local triggerTime = Cfg.GiveSec + closeExtra
+
+                        if bTime > triggerTime then
+                            holding = true
+                            local rem = bTime - triggerTime
+                            local jLbl
+                            goalDir, turnRate, jLbl = proTacticJuke(mh, mu, tgt, enemies, rem, ign)
+                            smoothMode = true
+                            if canS then
+                                Stat.Text = string.format("%s (%s | %d) %s | تسليم %.1fث", jLbl, tgt.P.DisplayName, math.floor(dist), tStr, Cfg.GiveSec)
+                                Stat.TextColor3 = Color3.fromRGB(255, 200, 70)
+                            end
+                        else
+                            S.GiveCommitted = true
+                        end
+                    end
+
+                    if not holding then
+                        local passTgt = tgt
+                        if isEarlyBomb or (bTime and bTime <= Cfg.GiveSec + 0.45 and dist > 10.0) then
+                            for _, en in ipairs(enemies) do
+                                if en.D < passTgt.D then passTgt = en end
+                            end
+                        end
+                        local dLbl
+                        goalDir, turnRate, dLbl = antiJukeIntercept(mh, mu, passTgt.P, passTgt.H, ign, isEarlyBomb and "⚡ تسليم فوري" or "💣 تسليم التكتيك")
+                        smoothMode = false
+                        if canS then
+                            Stat.Text = string.format("%s ← %s (%d) %s", dLbl, passTgt.P.DisplayName, math.floor(passTgt.D), tStr)
+                            Stat.TextColor3 = isEarlyBomb and Color3.fromRGB(255, 145, 70) or Color3.fromRGB(255, 85, 85)
+                        end
+                    end
+                elseif canS then
+                    Stat.Text, Stat.TextColor3 = "💣 معاك القنبلة | لا عدو بالساحة " .. tStr, Color3.fromRGB(255, 185, 95)
+                end
+            elseif S.PanicEsc and ebh then
+                S.Mode = "panic_escape"
+                S.Taking = false
+                S.Pacing = false
+                drive = true
+                turnRate = 13.8
+                smoothMode = false
+                goalDir = proEmergencyEscape(mh, mu, ebh, ign)
+                if canS then
+                    Stat.Text = string.format("🚨 هروب طارئ حتى الانفجار (%d) %s", math.floor(ebd), tStr)
+                    Stat.TextColor3 = Color3.fromRGB(255, 85, 85)
+                end
+            elseif ebh and Cfg.Tactic and bTime ~= nil and (not S.TacticDone) and now >= S.JustPassedUntil then
+                local enP, enV = ebh.Position, fV(ebh)
+                local dist = fD(mh.Position, enP)
+                local toEn = fU(enP - mh.Position)
+                local awaySpd = enV:Dot(toEn)
+                local mySpd = math.max(15, mu.WalkSpeed)
+                local closeSpd = math.clamp(mySpd - awaySpd * 0.60, 7.0, mySpd + 10)
+                local blocked = not hasLOS(mh.Position, enP, ign)
+                local travelT = (math.max(0, dist - 3.0) / closeSpd) + (blocked and 0.40 or 0)
+                local arrivalTime = bTime - travelT
+
+                local minFloor = Cfg.PanicEsc and (PANIC_SEC + 0.15) or math.max(0.85, Cfg.GiveSec + 0.45)
+                -- هيستريسيس للدخول والاستمرار في وضع الأخذ حتى لا يتوقف ويعمل تقطيع
+                local keepTaking = S.Taking and (bTime > PANIC_SEC) and (bTime <= Cfg.TakeSec + 3.2) and (travelT <= 5.2)
+                local startTaking = (not S.Taking) and (arrivalTime <= Cfg.TakeSec + 0.30) and (travelT <= 4.5) and (arrivalTime >= minFloor) and (bTime > PANIC_SEC)
+
+                if keepTaking or startTaking then
+                    S.Mode = "take"
+                    S.Taking = true
+                    S.TakeAttempted = true
+                    drive = true
+
+                    local timeToTake = bTime - Cfg.TakeSec
+                    local quickRadial = ((dist - 3.6) / math.max(0.18, timeToTake) + awaySpd * 0.85) / mySpd
+                    if timeToTake > 0.12 then
+                        if (S.Pacing and quickRadial < 0.96) or ((not S.Pacing) and quickRadial < 0.88) then
+                            S.Pacing = true
+                        else
+                            S.Pacing = false
+                        end
+                    else
+                        S.Pacing = false
+                    end
+
+                    if S.Pacing then
+                        goalDir, turnRate, smoothMode = smoothPaceToEnemy(mh, mu, eb, ebh, timeToTake, ign)
+                        if canS then
+                            Stat.Text = string.format("🌊 تهدئة سلسة للتكتيك %.1fث (%d) %s", Cfg.TakeSec, math.floor(dist), tStr)
+                            Stat.TextColor3 = Color3.fromRGB(145, 230, 255)
+                        end
+                    else
+                        local stealLbl
+                        goalDir, turnRate, stealLbl = antiJukeIntercept(mh, mu, eb, ebh, ign, "🔥 سرقة وكسر")
+                        smoothMode = false
+                        if canS then
+                            Stat.Text = string.format("%s (%d) %s", stealLbl, math.floor(dist), tStr)
+                            Stat.TextColor3 = Color3.fromRGB(110, 225, 255)
+                        end
+                    end
+                else
+                    S.Taking = false
+                    S.Pacing = false
+                    if canS then
+                        if (arrivalTime <= Cfg.TakeSec + 0.30) and (arrivalTime < minFloor) and bTime > PANIC_SEC then
+                            Stat.Text = string.format("⏭️ بعيد جداً (وصول %.1fث) — تحكم حر %s", math.max(0, arrivalTime), tStr)
+                            Stat.TextColor3 = Color3.fromRGB(255, 200, 110)
+                        else
+                            Stat.Text = string.format("🕹️ تحكم حر %s | ف:%d ع:%d | تكتيك %.1f←%.1fث", tStr, ac, ec, Cfg.TakeSec, Cfg.GiveSec)
+                            Stat.TextColor3 = Color3.fromRGB(130, 235, 165)
+                        end
+                    end
+                end
+            else
+                S.Taking = false
+                S.Pacing = false
+                if canS then
+                    Stat.Text = string.format("🕹️ تحكم حر %s | ف:%d ع:%d | تكتيك %.1f←%.1fث", tStr, ac, ec, Cfg.TakeSec, Cfg.GiveSec)
+                    Stat.TextColor3 = Color3.fromRGB(130, 235, 165)
+                end
+            end
+
+            if drive and goalDir.Magnitude > 0.05 then
+                S.Drive, S.GoalDir, S.TurnRate, S.SmoothMode = true, goalDir.Unit, turnRate, smoothMode
+                if not Cfg.Lock then mu:Move(S.CurDir, false) end
+                if not S.StuckP or fD(mh.Position, S.StuckP) >= 2.6 then
+                    S.StuckP, S.StuckAt = mh.Position, now
+                elseif (now - S.StuckAt) >= 1.3 and fV(mh).Magnitude < 2.2 then
+                    S.Side, S.JukePhase, S.PaceSide = -S.Side, -S.JukePhase, -S.PaceSide
+                    S.SideAt, S.JukeFlipAt, S.PaceLockUntil = now + 0.5, now + 0.65, now + 0.75
+                    S.PathPts, S.StuckP, S.StuckAt = nil, mh.Position, now
+                    mu.Jump = true
+                end
+            else
+                releaseToUser(mu)
+                S.StuckP, S.StuckAt = nil, now
+            end
+        end)
+        if not ok then
+            local _, _, mu = getP(LP)
+            releaseToUser(mu)
+            Stat.Text, Stat.TextColor3 = "❌ " .. string.sub(tostring(err), 1, 75), Color3.fromRGB(255, 95, 95)
+        end
+        task.wait(0.03)
+    end
+end)
+
+pcall(function() if getgenv then getgenv()._TBVPro26_Stop = stopAll end end)
